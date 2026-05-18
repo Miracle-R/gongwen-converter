@@ -32,6 +32,48 @@ def _is_wps_installed() -> bool:
         return False
 
 
+def _convert_doc_to_docx(doc_path: str) -> str:
+    """将旧版Word文档(.doc)转换为DOCX，返回临时文件路径"""
+    import win32com.client
+    import pythoncom
+
+    pythoncom.CoInitialize()
+    word = None
+    doc = None
+    try:
+        # 尝试创建Microsoft Word应用
+        word = win32com.client.Dispatch("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = False
+
+        # 打开doc文件
+        doc = word.Documents.Open(os.path.abspath(doc_path))
+
+        # 保存为DOCX
+        temp_dir = tempfile.gettempdir()
+        temp_path = os.path.join(temp_dir, f"doc_convert_{os.getpid()}.docx")
+        doc.SaveAs2(temp_path, FileFormat=16)  # 16 = docx格式
+
+        doc.Close()
+        word.Quit()
+
+        return temp_path
+    except Exception as e:
+        if doc:
+            try:
+                doc.Close()
+            except:
+                pass
+        if word:
+            try:
+                word.Quit()
+            except:
+                pass
+        raise RuntimeError(f"Word文档转换失败: {e}。请确保已安装Microsoft Office。")
+    finally:
+        pythoncom.CoUninitialize()
+
+
 def _convert_wps_to_docx(wps_path: str) -> str:
     """将WPS文字文档转换为DOCX，返回临时文件路径"""
     import win32com.client
@@ -259,6 +301,24 @@ def extract_from_image(file_path: str) -> list[str]:
         raise RuntimeError(f"图片OCR识别失败: {e}")
 
 
+def extract_from_doc(file_path: str) -> list[str]:
+    """从旧版Word文档(.doc)提取文本"""
+    temp_path = None
+    try:
+        # 转换为DOCX
+        temp_path = _convert_doc_to_docx(file_path)
+        # 提取文本
+        lines = extract_from_docx(temp_path)
+        return lines
+    finally:
+        # 清理临时文件
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except:
+                pass
+
+
 def extract_from_wps(file_path: str) -> list[str]:
     """从WPS文字文档(.wps)提取文本"""
     temp_path = None
@@ -326,7 +386,7 @@ def extract_text(file_path: str) -> list[str]:
         '.text': extract_from_txt,
         # Microsoft Office格式
         '.docx': extract_from_docx,
-        '.doc': extract_from_docx,
+        '.doc': extract_from_doc,
         '.xlsx': extract_from_xlsx,
         '.xls': extract_from_xlsx,
         '.pptx': extract_from_pptx,
